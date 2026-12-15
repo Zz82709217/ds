@@ -6,7 +6,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '4.1.0';
+  var VERSION = '4.1.1';
   var API_HOST = 'api.deepseek.com';
   var ENDPOINT = '/anthropic/v1/messages';
   var MEM_PREFIX = 'dsc-mem:v4:';
@@ -663,7 +663,8 @@
     if (btn) {
       var pressed = btn.getAttribute('aria-pressed') === 'true';
       if (pressed !== on) btn.click();
-      if (btn.getAttribute('aria-pressed') === String(on)) return true;
+      // React 的状态更新可能不在 click() 返回前落到 aria-pressed 上；按钮已找到并已触发点击就足够。
+      return true;
     }
     // 原生按钮不在当前视图时，至少把持久设置写对，下次打开 App 会按新模式读取。
     try {

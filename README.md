@@ -1,6 +1,6 @@
 # DS 助手（自托管 PWA）
 
-官方 [chat-demo](https://github.com/deepseek-ai/chat-demo)（MIT）的二次封装。2026-12-15 升级为 **增强 v4.1.0**（v4.0.0 加了压缩 v4 和 DSH 聊天模式，v4.1.0 加普通/聊天模式切换）。
+官方 [chat-demo](https://github.com/deepseek-ai/chat-demo)（MIT）的二次封装。2026-12-15 升级为 **增强 v4.1.1**（v4.0.0 加了压缩 v4 和 DSH 聊天模式，v4.1 加普通/聊天模式切换）。
 
 ## 当前模型
 
@@ -9,7 +9,7 @@ App 请求模型名固定为 `deepseek-flash`。DeepSeek 官方在 2026-12-14 �
 - 模型上下文：1M token；最大输出 384K token；默认开启思考模式。
 - 页面左下角的小徽标显示当前模式：`DSH 聊天 · 1214` 或 `普通 · 1214`，点开可以切换模式和查看压缩状态。
 
-## 会话模式：普通 / DSH 聊天（v4.1.0）
+## 会话模式：普通 / DSH 聊天（v4.1）
 
 面板里的「会话模式」现在是两个按钮，点击即时切换并保存到 `dsc-enh:settings.mode`：
 
@@ -59,10 +59,10 @@ v4 的改法：
 
 | 文件 | 说明 |
 |---|---|
-| `index.html` | 入口；引 `compact.js?v=4.1`，service worker 以 `updateViaCache: none` 注册 |
+| `index.html` | 入口；引 `compact.js?v=4.1.1`，service worker 以 `updateViaCache: none` 注册 |
 | `manifest.json` | PWA 清单 |
-| `sw.js` | v4.1：导航与 `compact.js`/`manifest.json` 网络优先，带 hash 静态资源缓存优先；清旧 cache |
-| `compact.js` | 增强 v4.1：普通/DSH 聊天模式切换 + 状态面板 + 压缩 |
+| `sw.js` | v4.1.1：导航与 `compact.js`/`manifest.json` 网络优先，带 hash 静态资源缓存优先；清旧 cache |
+| `compact.js` | 增强 v4.1.1：普通/DSH 聊天模式切换 + 状态面板 + 压缩 |
 | `icon-192.png` / `icon-512.png` | 图标 |
 | `static/` | 官方前端构建产物（未改） |
 | `LICENSE` | 官方 MIT 许可证 |
@@ -71,4 +71,4 @@ v4 的改法：
 
 ## 更新说明
 
-Service worker 旧 v3 对 `compact.js` 是缓存优先，第一次升级可能需刷新一次；新 SW 接管后 `compact.js` 已网络优先，所以 4.1 的更新重新打开或刷新即生效。面板打开后若看到 `增强 v4.1.0` 即已生效。
+Service worker 旧 v3 对 `compact.js` 是缓存优先，第一次升级可能需刷新一次；新 SW 接管后 `compact.js` 已网络优先，所以后续更新重新打开或刷新即生效。面板打开后若看到 `增强 v4.1.1` 即已生效。

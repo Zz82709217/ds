@@ -1,5 +1,8 @@
-/* DeepSeek 助手 PWA service worker：静态资源缓存优先，API 请求直接放行。 */
-const CACHE = 'ds-chat-v3';
+/* DeepSeek 助手 PWA service worker
+ * v4：导航与 compact.js/manifest.json 网络优先；带 hash 的静态资源缓存优先。
+ * API 请求直接放行，不缓存、不改写。
+ */
+const CACHE = 'ds-chat-v4';
 const SHELL = [
   './',
   'index.html',
@@ -65,6 +68,18 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     (async () => {
       const cache = await caches.open(CACHE);
+      const liveFile = url.pathname.endsWith('/compact.js') || url.pathname.endsWith('/manifest.json');
+      if (liveFile) {
+        try {
+          const response = await fetch(request);
+          if (response.ok) cache.put(request, response.clone());
+          return response;
+        } catch (error) {
+          const fallback = await cache.match(request, { ignoreSearch: true });
+          if (fallback) return fallback;
+          throw error;
+        }
+      }
       const cached = await cache.match(request, { ignoreSearch: true });
       if (cached) {
         // 后台更新，失败不影响返回缓存

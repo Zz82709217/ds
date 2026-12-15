@@ -11,7 +11,7 @@
   <link rel="apple-touch-icon" href="icon-192.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="DS 助手">
-  <script src="compact.js"></script>
+  <script src="compact.js?v=4"></script>
   <script defer src="static/js/main.9820cd3a.js"></script>
   <link href="static/css/main.7361e32c.css" rel="stylesheet">
 </head>
@@ -20,7 +20,7 @@
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('sw.js').catch(function (error) {
+        navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(function (error) {
           console.warn('service worker 注册失败', error);
         });
       });

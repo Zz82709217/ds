@@ -1,13 +1,28 @@
 # DS 助手（自托管 PWA）
 
-官方 [chat-demo](https://github.com/deepseek-ai/chat-demo)（MIT）的二次封装。2026-12-15 升级为 **增强 v4.0.0**。
+官方 [chat-demo](https://github.com/deepseek-ai/chat-demo)（MIT）的二次封装。2026-12-15 升级为 **增强 v4.1.0**（v4.0.0 加了压缩 v4 和 DSH 聊天模式，v4.1.0 加普通/聊天模式切换）。
 
 ## 当前模型
 
 App 请求模型名固定为 `deepseek-flash`。DeepSeek 官方在 2026-12-14 把这个别名指向 **DeepSeek-V4.1-Flash-1214**（[更新日志](https://api-docs.deepseek.com/zh-cn/updates/)、[模型与价格](https://api-docs.deepseek.com/zh-cn/quick_start/pricing)）。所以现在实际用的是 1214；以后官方把别名升级到新版，App 会自动跟着走，不能在 App 里钉死旧 checkpoint。
 
 - 模型上下文：1M token；最大输出 384K token；默认开启思考模式。
-- 页面左下角的小徽标显示 `DSH 聊天 · 1214`，点开可以看到模型、模式和压缩状态。
+- 页面左下角的小徽标显示当前模式：`DSH 聊天 · 1214` 或 `普通 · 1214`，点开可以切换模式和查看压缩状态。
+
+## 会话模式：普通 / DSH 聊天（v4.1.0）
+
+面板里的「会话模式」现在是两个按钮，点击即时切换并保存到 `dsc-enh:settings.mode`：
+
+| | 普通模式 | DSH 聊天模式 |
+|---|---|---|
+| 深度思考 | 关闭（可手动开原生按钮） | 打开 |
+| 智能搜索 | 关闭（可手动开原生按钮） | 打开 |
+| 自动上下文压缩 | 关（可手动在面板打开） | 开 |
+| 人格/日期提醒/联网读链接 | 官方 chat-demo 原样 | 同 DSH 0.3.0-rc.2 的 chat preset |
+
+切换时脚本会点原生的「深度思考」「智能搜索」按钮，让它们和本地设置、面板显示同步；如果当前视图找不到按钮，至少把 `chat-demo:thinking`/`chat-demo:search` 持久值写对，下次打开生效。切换后你仍可手动动原生按钮和面板里的自动压缩，不会强行扳回去；再点一次模式按钮可恢复该模式默认值。徽标跟着变 `普通 · 1214` / `DSH 聊天 · 1214`。
+
+仅新增「普通对话」和「DSH 聊天」；DSH 的「标准模式」能读写文件、跑命令，依赖本机宿主，PWA 里没有，所以没塞假的。
 
 ## DSH 聊天模式
 
@@ -38,22 +53,22 @@ v4 的改法：
 | 旧卡 | 脚本加载时自动清掉 v2 的 `dsc-mem:*` 坏卡；面板里也有手动清理按钮 |
 | 附件 | 带图片/文件等非文本块的旧消息暂不折叠，只压它前面的纯文本部分 |
 
-本地设置（localStorage）：`dsc-enh:settings`（auto/threshold）、`dsc-enh:status`（最近压缩结果）、`dsc-mem:v4:<hash>`（记忆卡）。聊天记录仍只存在官方前端的 IndexedDB `chat-demo` 里，压缩只在发送时改请求体，不改本地记录。
+本地设置（localStorage）：`dsc-enh:settings`（auto/threshold/mode）、`dsc-enh:status`（最近压缩结果）、`dsc-mem:v4:<hash>`（记忆卡）。聊天记录仍只存在官方前端的 IndexedDB `chat-demo` 里，压缩只在发送时改请求体，不改本地记录。
 
 ## 文件
 
 | 文件 | 说明 |
 |---|---|
-| `index.html` | 入口；引 `compact.js?v=4`，service worker 以 `updateViaCache: none` 注册 |
+| `index.html` | 入口；引 `compact.js?v=4.1`，service worker 以 `updateViaCache: none` 注册 |
 | `manifest.json` | PWA 清单 |
-| `sw.js` | v4：导航与 `compact.js`/`manifest.json` 网络优先，带 hash 静态资源缓存优先；清旧 cache |
-| `compact.js` | 增强 v4：DSH 聊天模式状态面板 + 压缩 |
+| `sw.js` | v4.1：导航与 `compact.js`/`manifest.json` 网络优先，带 hash 静态资源缓存优先；清旧 cache |
+| `compact.js` | 增强 v4.1：普通/DSH 聊天模式切换 + 状态面板 + 压缩 |
 | `icon-192.png` / `icon-512.png` | 图标 |
 | `static/` | 官方前端构建产物（未改） |
 | `LICENSE` | 官方 MIT 许可证 |
 
-测试脚本在仓库外：`G:\ds\pwa\test-compact-v4.mjs`（`node G:\ds\pwa\test-compact-v4.mjs`，10 项 fixture 全过）。
+测试脚本在仓库外：`G:\ds\pwa\test-compact-v4.mjs`（`node G:\ds\pwa\test-compact-v4.mjs`，11 项 fixture 全过）。
 
 ## 更新说明
 
-Service worker 旧 v3 对 `compact.js` 是缓存优先，所以刚部署后第一次打开可能仍跑旧脚本；新 SW 接管后自动网络优先，**重新打开一次 PWA（或刷新）** 就会用上 v4。面板打开后若看到 `增强 v4.0.0` 即已生效。
+Service worker 旧 v3 对 `compact.js` 是缓存优先，第一次升级可能需刷新一次；新 SW 接管后 `compact.js` 已网络优先，所以 4.1 的更新重新打开或刷新即生效。面板打开后若看到 `增强 v4.1.0` 即已生效。

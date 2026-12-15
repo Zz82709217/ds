@@ -2,7 +2,7 @@
  * v4：导航与 compact.js/manifest.json 网络优先；带 hash 的静态资源缓存优先。
  * API 请求直接放行，不缓存、不改写。
  */
-const CACHE = 'ds-chat-v4';
+const CACHE = 'ds-chat-v4.1';
 const SHELL = [
   './',
   'index.html',

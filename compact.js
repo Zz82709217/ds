@@ -6,14 +6,14 @@
 (function () {
   'use strict';
 
-  var VERSION = '4.0.0';
+  var VERSION = '4.1.0';
   var API_HOST = 'api.deepseek.com';
   var ENDPOINT = '/anthropic/v1/messages';
   var MEM_PREFIX = 'dsc-mem:v4:';
   var LEGACY_PREFIX = 'dsc-mem:';
   var SETTINGS_KEY = 'dsc-enh:settings';
   var STATUS_KEY = 'dsc-enh:status';
-  var DEFAULT_SETTINGS = { auto: true, threshold: 200000 };
+  var DEFAULT_SETTINGS = { auto: true, threshold: 200000, mode: 'chat' };
   var THRESHOLD_OPTIONS = [
     { value: 60000, label: '省钱 · 6 万字' },
     { value:200000, label: '均衡 · 20 万字（推荐）' },
@@ -34,7 +34,7 @@
   var origFetch = window.fetch.bind(window);
   var busy = false;
   var resumeBusy = [];
-  var ui = { badge: null, backdrop: null, sheet: null, auto: null, threshold: null, info: null, toast: null, clear: null, close: null, version: null };
+  var ui = { badge: null, backdrop: null, sheet: null, auto: null, threshold: null, info: null, toast: null, clear: null, close: null, version: null, modeButtons: [], modeNote: null, modeLabel: null };
   var runtime = {
     phase: 'idle',
     message: '',
@@ -125,7 +125,7 @@
   // ── 设置与状态 ───────────────────────────────────────────────────────────
 
   function loadSettings() {
-    var out = { auto: DEFAULT_SETTINGS.auto, threshold: DEFAULT_SETTINGS.threshold };
+    var out = { auto: DEFAULT_SETTINGS.auto, threshold: DEFAULT_SETTINGS.threshold, mode: DEFAULT_SETTINGS.mode };
     try {
       var raw = localStorage.getItem(SETTINGS_KEY);
       if (raw) {
@@ -133,6 +133,7 @@
         if (saved && typeof saved === 'object') {
           if (typeof saved.auto === 'boolean') out.auto = saved.auto;
           if (typeof saved.threshold === 'number' && saved.threshold >= 20000 && saved.threshold <= 800000) out.threshold = saved.threshold;
+          if (saved.mode === 'chat' || saved.mode === 'plain') out.mode = saved.mode;
         }
       }
     } catch (error) { /* 读不到就用默认值 */ }
@@ -141,6 +142,10 @@
 
   function saveSettings(settings) {
     try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (error) { /* ignore */ }
+  }
+
+  function modeName(mode) {
+    return mode === 'plain' ? '普通模式' : 'DSH 聊天模式';
   }
 
   function persistStatus() {
@@ -635,6 +640,10 @@
     '.dsc-enh-row span{color:#65718b;font-size:13px;white-space:nowrap;}',
     '.dsc-enh-row b{color:#172b60;font-size:14px;text-align:right;word-break:break-word;}',
     '.dsc-enh-note{font-size:12px;line-height:1.55;color:#77829a;margin-top:5px;}',
+    '.dsc-mode-switch{display:flex;gap:6px;background:#e9eefb;border-radius:13px;padding:4px;margin:11px 0 9px;}',
+    '.dsc-mode-switch button{flex:1;appearance:none;border:0;border-radius:10px;min-height:42px;padding:4px 6px;background:transparent;color:#52648a;font:600 13px system-ui,-apple-system,"Segoe UI",sans-serif;cursor:pointer;-webkit-tap-highlight-color:transparent;}',
+    '.dsc-mode-switch button.active{background:#4d6bfe;color:#fff;box-shadow:0 2px 9px rgba(77,107,254,.28);}',
+    '.dsc-mode-switch button:focus-visible{outline:2px solid #243d9e;outline-offset:2px;}',
     '.dsc-enh-control{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;font-size:14px;font-weight:600;color:#26324f;cursor:pointer;}',
     '.dsc-enh-control input{width:20px;height:20px;accent-color:#4d6bfe;flex:none;}',
     '.dsc-enh-control select{font:600 13px system-ui,sans-serif;color:#233967;background:#fff;border:1px solid #d6def2;border-radius:10px;padding:8px 9px;max-width:64%;direction:rtl;}',
@@ -646,15 +655,57 @@
     '.dsc-enh-foot{font-size:11px;color:#909bb1;line-height:1.55;margin-top:10px;}'
   ].join('\n');
 
+  function setNativeToggle(label, on) {
+    var btn = null;
+    if (typeof document !== 'undefined') {
+      try { btn = document.querySelector('button[aria-label="' + label + '"]'); } catch (error) { btn = null; }
+    }
+    if (btn) {
+      var pressed = btn.getAttribute('aria-pressed') === 'true';
+      if (pressed !== on) btn.click();
+      if (btn.getAttribute('aria-pressed') === String(on)) return true;
+    }
+    // 原生按钮不在当前视图时，至少把持久设置写对，下次打开 App 会按新模式读取。
+    try {
+      localStorage.setItem(label === '深度思考' ? 'chat-demo:thinking' : 'chat-demo:search', String(on));
+    } catch (error) { /* ignore */ }
+    return false;
+  }
+
+  function applyMode(mode) {
+    var next = mode === 'plain' ? 'plain' : 'chat';
+    var settings = loadSettings();
+    settings.mode = next;
+    var synced = true;
+    if (next === 'chat') {
+      settings.auto = true;
+      synced = setNativeToggle('深度思考', true) && synced;
+      synced = setNativeToggle('智能搜索', true) && synced;
+    } else {
+      settings.auto = false;
+      synced = setNativeToggle('深度思考', false) && synced;
+      synced = setNativeToggle('智能搜索', false) && synced;
+    }
+    saveSettings(settings);
+    var msg = next === 'chat'
+      ? '已切换到 DSH 聊天模式：深度思考、智能搜索、自动压缩已开启'
+      : '已切换到普通模式：深度思考、智能搜索、自动压缩已关闭';
+    if (!synced) msg += '（原生开关未找到，重新打开 App 后生效）';
+    setRuntime({ message: msg });
+    renderPanel();
+    return { mode: next, synced: synced };
+  }
+
   function renderBadge() {
     if (!ui.badge) return;
-    var text = 'DSH 聊天 · 1214';
+    var shortName = loadSettings().mode === 'plain' ? '普通' : 'DSH 聊天';
+    var text = shortName + ' · 1214';
     var tone = 'normal';
     if (runtime.phase === 'working') {
-      text = 'DSH 聊天 · 压缩中…';
+      text = shortName + ' · 压缩中…';
       tone = 'busy';
     } else if (runtime.lastError) {
-      text = 'DSH 聊天 · 压缩异常';
+      text = shortName + ' · 压缩异常';
       tone = 'error';
     }
     ui.badge.textContent = text;
@@ -667,6 +718,15 @@
     var settings = loadSettings();
     ui.auto.checked = settings.auto;
     ui.threshold.value = String(settings.threshold);
+    ui.modeButtons.forEach(function (button) {
+      var active = button.dataset.mode === settings.mode;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+    ui.modeLabel.textContent = modeName(settings.mode);
+    ui.modeNote.textContent = settings.mode === 'plain'
+      ? '普通模式：按 DeepSeek 官网默认，关闭深度思考和智能搜索，不自动压缩上下文；需要时可直接点输入框下方的按钮手动打开，或再点一次这里恢复默认。'
+      : 'DSH 聊天模式：开启深度思考、智能搜索和自动上下文压缩。对齐 DSH 0.3.0-rc.2 的 chat preset：同一句人格、日期提醒、只对话 + 联网搜索/读链接，不加载文件、终端等工具。';
     var mem = collectMemories();
     var memLine = '本机已存 ' + mem.count + ' 张记忆卡' + (mem.count ? '，共 ' + formatChars(mem.totalChars) : '');
     var info;
@@ -685,7 +745,7 @@
     ui.info.textContent = info;
     ui.toast.textContent = runtime.message || '';
     ui.clear.disabled = mem.count === 0;
-    ui.version.textContent = 'DSH 聊天模式 · 增强 v' + VERSION;
+    ui.version.textContent = '增强 v' + VERSION + ' · ' + modeName(settings.mode);
   }
 
   function openPanel() {
@@ -732,8 +792,12 @@
       '    <div class="dsc-enh-note">App 请求的模型名是 deepseek-flash；DeepSeek 官方于 2026-12-14 把这个别名指向 V4.1-Flash-1214。以后官方升级别名时，App 会自动跟到最新版。</div>',
       '  </div>',
       '  <div class="dsc-enh-card">',
-      '    <div class="dsc-enh-row"><span>会话模式</span><b>DSH 聊天模式</b></div>',
-      '    <div class="dsc-enh-note">对齐 DSH 0.3.0-rc.2 的内置 chat preset：同一句人格、每轮日期提醒、只对话 + 联网搜索/读链接；不加载文件、计划、终端等工具。深度思考与智能搜索仍用输入框原生按钮切换。</div>',
+      '    <div class="dsc-enh-row"><span>会话模式</span><b id="dsc-enh-mode-label">DSH 聊天模式</b></div>',
+      '    <div class="dsc-mode-switch" role="group" aria-label="会话模式">',
+      '      <button type="button" data-mode="plain" aria-pressed="false">普通模式</button>',
+      '      <button type="button" data-mode="chat" aria-pressed="true">DSH 聊天模式</button>',
+      '    </div>',
+      '    <div class="dsc-enh-note" id="dsc-enh-mode-note"></div>',
       '  </div>',
       '  <div class="dsc-enh-card">',
       '    <label class="dsc-enh-control" for="dsc-enh-auto"><span>自动上下文压缩</span><input type="checkbox" id="dsc-enh-auto"></label>',
@@ -757,6 +821,12 @@
     ui.clear = backdrop.querySelector('#dsc-enh-clear');
     ui.close = backdrop.querySelector('#dsc-enh-close');
     ui.version = backdrop.querySelector('#dsc-enh-version');
+    ui.modeLabel = backdrop.querySelector('#dsc-enh-mode-label');
+    ui.modeNote = backdrop.querySelector('#dsc-enh-mode-note');
+    ui.modeButtons = Array.from(backdrop.querySelectorAll('.dsc-mode-switch button'));
+    ui.modeButtons.forEach(function (button) {
+      button.addEventListener('click', function () { applyMode(button.dataset.mode); });
+    });
 
     THRESHOLD_OPTIONS.forEach(function (option) {
       var opt = document.createElement('option');
@@ -822,7 +892,7 @@
     version: VERSION,
     model: 'deepseek-flash',
     modelVersion: 'DeepSeek-V4.1-Flash-1214',
-    mode: 'DSH 聊天模式',
+    get mode() { return modeName(loadSettings().mode); },
     thresholds: THRESHOLD_OPTIONS.map(function (option) { return option.value; }),
     info: function () {
       var settings = loadSettings();
@@ -843,6 +913,7 @@
         memoryChars: memories.totalChars
       };
     },
+    setMode: applyMode,
     clearMemories: function () {
       var n = clearAllMemories();
       setRuntime({ phase: 'idle', lastError: '', lastSummaryLen: 0, lastCovered: 0, lastCalls: 0, lastBefore: 0, lastAfter: 0, message: '已清除 ' + n + ' 张记忆卡' });

@@ -1,6 +1,6 @@
 # DS 助手（自托管 PWA）
 
-官方 [chat-demo](https://github.com/deepseek-ai/chat-demo)（MIT）的二次封装。当前 **增强 v4.2.1**：在 v4.1.1 的上下文压缩 / 普通·DSH 聊天模式之上，新增「被 API `refusal` 撤回的流式草稿本地保留」。v4.1.1 之前的历史见 git log。
+官方 [chat-demo](https://github.com/deepseek-ai/chat-demo)（MIT）的二次封装。当前 **增强 v4.2.2**：在 v4.1.1 的上下文压缩 / 普通·DSH 聊天模式之上，新增「被 API `refusal` 撤回的流式草稿本地保留」。v4.1.1 之前的历史见 git log。
 
 ## v4.2 被撤回草稿保留（refusal rescue）
 
@@ -8,7 +8,7 @@ DeepSeek API 有时先流式吐出完整正文，最后在 `message_delta` 里�
 
 - 从 `content_block_delta` 的 `text_delta` 拼回正文；只在最终 `stop_reason === "refusal"` 且文字非空时写入 `localStorage['dsc-drafts:v1']`。
 - 只存在本机，最多 12 篇，相同正文去重；原文仍保持官方拒答状态，草稿是单独的本地资料，不伪造 API 结果。
-- v4.2.1 起左下原有徽标在存在草稿时变成橙色「草稿 N · 模式 · 1214」，不再额外叠一个会挡输入按钮的药丸；点开增强面板底部有「被平台撤回的草稿」卡：显示文字、时间、模式、safety_tokens，可复制、翻更早/更新、清空。
+- v4.2.1 起左下原有徽标在存在草稿时变成橙色「草稿N · 模式」，不再额外叠一个会挡输入按钮的药丸，也不压到居中提示语；点开增强面板底部有「被平台撤回的草稿」卡：显示文字、时间、模式、safety_tokens，可复制、翻更早/更新、清空。
 - 一检测到 refusal，会保存后自动拉开该面板滚到草稿卡，避免用户看到拒答时以为字全丢了。
 - 调试 API：`window.__dsc.drafts()`、`lastDraft()`、`clearDrafts()`；`info().drafts` 是数量。
 - 本机 Node 测试 `G:\\ds\\pwa\\test-compact-v4.mjs` 现 **14 项全过**（原 11 + 草稿捕获 / 正常回包不保存 / 空 refused 不保存+去重+清空）。
@@ -70,10 +70,10 @@ v4 的改法：
 
 | 文件 | 说明 |
 |---|---|
-| `index.html` | 入口；引 `compact.js?v=4.2.1`，service worker 以 `updateViaCache: none` 注册 |
+| `index.html` | 入口；引 `compact.js?v=4.2.2`，service worker 以 `updateViaCache: none` 注册 |
 | `manifest.json` | PWA 清单 |
-| `sw.js` | v4.2.1：导航与 `compact.js`/`manifest.json` 网络优先，带 hash 静态资源缓存优先；清旧 cache |
-| `compact.js` | 增强 v4.2.1：普通/DSH 聊天模式切换 + 状态面板 + 压缩 + refusal 草稿保留 |
+| `sw.js` | v4.2.2：导航与 `compact.js`/`manifest.json` 网络优先，带 hash 静态资源缓存优先；清旧 cache |
+| `compact.js` | 增强 v4.2.2：普通/DSH 聊天模式切换 + 状态面板 + 压缩 + refusal 草稿保留 |
 | `icon-192.png` / `icon-512.png` | 图标 |
 | `static/` | 官方前端构建产物（未改） |
 | `LICENSE` | 官方 MIT 许可证 |
@@ -82,4 +82,4 @@ v4 的改法：
 
 ## 更新说明
 
-Service worker 旧 v3 对 `compact.js` 是缓存优先，第一次升级可能需刷新一次；新 SW 接管后 `compact.js` 已网络优先，所以后续更新重新打开或刷新即生效。面板打开后若看到 `增强 v4.2.1` 即已生效。
+Service worker 旧 v3 对 `compact.js` 是缓存优先，第一次升级可能需刷新一次；新 SW 接管后 `compact.js` 已网络优先，所以后续更新重新打开或刷新即生效。面板打开后若看到 `增强 v4.2.2` 即已生效。

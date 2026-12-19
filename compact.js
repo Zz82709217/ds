@@ -7,7 +7,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '4.2.1';
+  var VERSION = '4.2.2';
   var API_HOST = 'api.deepseek.com';
   var ENDPOINT = '/anthropic/v1/messages';
   var MEM_PREFIX = 'dsc-mem:v4:';
@@ -930,7 +930,8 @@
       tone = 'error';
     }
     if (tone === 'normal' && draftCount > 0) {
-      text = '草稿 ' + draftCount + ' · ' + text;
+      // 只保留和原来「普通 · 1214」近似的宽度，避免压到中间「内容由 AI 生成」提示。
+      text = '草稿' + draftCount + ' · ' + shortName;
       tone = 'draft';
     }
     ui.badge.textContent = text;

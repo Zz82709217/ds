@@ -1,4 +1,5 @@
-/* DS 助手增强 v4
+/* DS 助手增强 v4.2
+ * 0) 被拒绝回答的草稿保留：只旁路读取流；最终 stop_reason=refusal 时，把已经流出的正文存到本机草稿（不伪造原回包）。
  * 1) DSH 聊天模式：状态与 DSH 0.3.0-rc.2 内置 chat preset 对齐（单句人格、latest reminder、只对话 + 联网/读链接）。
  * 2) 上下文压缩 v4：摘要禁用思考、增量分批、记忆卡只压一次、指纹校验、超时与可见错误。
  * 本地 IndexedDB 的聊天记录不动，只改写发往 API 的请求内容。
@@ -6,13 +7,15 @@
 (function () {
   'use strict';
 
-  var VERSION = '4.1.1';
+  var VERSION = '4.2.0';
   var API_HOST = 'api.deepseek.com';
   var ENDPOINT = '/anthropic/v1/messages';
   var MEM_PREFIX = 'dsc-mem:v4:';
   var LEGACY_PREFIX = 'dsc-mem:';
   var SETTINGS_KEY = 'dsc-enh:settings';
   var STATUS_KEY = 'dsc-enh:status';
+  var DRAFT_KEY = 'dsc-drafts:v1';
+  var DRAFT_MAX = 12;
   var DEFAULT_SETTINGS = { auto: true, threshold: 200000, mode: 'chat' };
   var THRESHOLD_OPTIONS = [
     { value: 60000, label: '省钱 · 6 万字' },
@@ -34,7 +37,8 @@
   var origFetch = window.fetch.bind(window);
   var busy = false;
   var resumeBusy = [];
-  var ui = { badge: null, backdrop: null, sheet: null, auto: null, threshold: null, info: null, toast: null, clear: null, close: null, version: null, modeButtons: [], modeNote: null, modeLabel: null };
+  var ui = { badge: null, backdrop: null, sheet: null, auto: null, threshold: null, info: null, toast: null, clear: null, close: null, version: null, modeButtons: [], modeNote: null, modeLabel: null, draftPill: null, draftCard: null, draftCount: null, draftMeta: null, draftText: null, draftCopy: null, draftPrev: null, draftNext: null, draftClear: null };
+  var draftViewIndex = 0;
   var runtime = {
     phase: 'idle',
     message: '',
@@ -148,6 +152,69 @@
     return mode === 'plain' ? '普通模式' : 'DSH 聊天模式';
   }
 
+  // ── 被平台 refusal 撤回的流式草稿：只留本机，不伪造原消息 ─────────────────
+
+  function loadDrafts() {
+    try {
+      var raw = localStorage.getItem(DRAFT_KEY);
+      var list = raw ? JSON.parse(raw) : [];
+      if (!Array.isArray(list)) return [];
+      return list.filter(function (item) {
+        return item && typeof item.text === 'string' && item.text.trim();
+      }).slice(0, DRAFT_MAX);
+    } catch (error) {
+      return [];
+    }
+  }
+
+  function saveDrafts(list) {
+    try { localStorage.setItem(DRAFT_KEY, JSON.stringify((list || []).slice(0, DRAFT_MAX))); } catch (error) { /* ignore */ }
+  }
+
+  function clearAllDrafts() {
+    var count = loadDrafts().length;
+    try { localStorage.removeItem(DRAFT_KEY); } catch (error) { /* ignore */ }
+    draftViewIndex = 0;
+    if (typeof document !== 'undefined') {
+      renderDraftPill();
+      renderPanel();
+    }
+    return count;
+  }
+
+  function addDraft(text, meta) {
+    text = String(text || '').trim();
+    if (!text) return null;
+    meta = meta || {};
+    var list = loadDrafts();
+    for (var i = list.length - 1; i >= 0; i -= 1) {
+      if (list[i].text === text) list.splice(i, 1);
+    }
+    var draft = {
+      id: 'dr-' + Date.now().toString(36) + '-' + hashString(text).slice(0, 8),
+      at: Date.now(),
+      text: text,
+      chars: text.length,
+      title: String(meta.title || '').slice(0, 120),
+      mode: meta.mode || '',
+      thinkingChars: Number(meta.thinkingChars) || 0,
+      safetyTokens: Number(meta.safetyTokens) || 0
+    };
+    list.unshift(draft);
+    saveDrafts(list.slice(0, DRAFT_MAX));
+    draftViewIndex = 0;
+    if (typeof document !== 'undefined') {
+      setRuntime({ message: '平台已撤回回答；本地保留 ' + formatChars(draft.chars) + '草稿。' });
+      setTimeout(function () {
+        try {
+          openPanel();
+          if (ui.draftCard && ui.draftCard.scrollIntoView) ui.draftCard.scrollIntoView({ block: 'center' });
+        } catch (error) { /* ignore */ }
+      }, 350);
+    }
+    return draft;
+  }
+
   function persistStatus() {
     try {
       localStorage.setItem(STATUS_KEY, JSON.stringify({
@@ -173,6 +240,7 @@
     runtime.at = Date.now();
     if (persist !== false) persistStatus();
     renderBadge();
+    renderDraftPill();
     if (ui.backdrop && ui.backdrop.classList.contains('open')) renderPanel();
   }
 
@@ -619,6 +687,108 @@
     })();
   };
 
+  // ── 流式旁路：只观察，不改 API 请求/响应。若最终 stop_reason=refusal，保存已被撤回的正文 ──
+
+  function lastUserTextFromRequest(requestBody) {
+    try {
+      var body = typeof requestBody === 'string' ? JSON.parse(requestBody) : requestBody;
+      if (!body || !Array.isArray(body.messages)) return '';
+      for (var i = body.messages.length - 1; i >= 0; i -= 1) {
+        var message = body.messages[i];
+        if (message && message.role === 'user') {
+          var text = textOf(message).trim();
+          if (text) return text.replace(/\s+/g, ' ').slice(0, 48);
+        }
+      }
+    } catch (error) { /* 没标题也不影响草稿保存 */ }
+    return '';
+  }
+
+  function observeDraftResponse(response, requestBody) {
+    if (!response || typeof response.clone !== 'function' || !response.body || typeof response.body.getReader !== 'function') return;
+    var contentType = '';
+    try { contentType = response.headers && response.headers.get ? (response.headers.get('content-type') || '') : ''; } catch (error) { contentType = ''; }
+    if (contentType.toLowerCase().indexOf('text/event-stream') === -1) return;
+    var clone;
+    try { clone = response.clone(); } catch (error) { return; }
+    if (!clone.body || typeof clone.body.getReader !== 'function') return;
+    var reader = clone.body.getReader();
+    var decoder = new TextDecoder();
+    var buffer = '';
+    var state = { text: '', thinkingChars: 0, stopReason: '', usage: null };
+    var promptTitle = lastUserTextFromRequest(requestBody);
+
+    function consume(block) {
+      if (!block.trim()) return;
+      var dataLines = [];
+      var lines = block.split(/\r?\n/);
+      for (var i = 0; i < lines.length; i += 1) {
+        var line = lines[i];
+        if (line.indexOf('data:') === 0) dataLines.push(line.slice(5).replace(/^ /, ''));
+      }
+      if (!dataLines.length) return;
+      var payload;
+      try { payload = JSON.parse(dataLines.join('\n')); } catch (error) { return; }
+      if (!payload || typeof payload !== 'object') return;
+      if (payload.type === 'content_block_delta' && payload.delta) {
+        if (payload.delta.type === 'text_delta' && typeof payload.delta.text === 'string') state.text += payload.delta.text;
+        else if (payload.delta.type === 'thinking_delta' && typeof payload.delta.thinking === 'string') state.thinkingChars += payload.delta.thinking.length;
+      } else if (payload.type === 'message_delta') {
+        if (payload.delta && typeof payload.delta.stop_reason === 'string') state.stopReason = payload.delta.stop_reason;
+        if (payload.usage) state.usage = payload.usage;
+      }
+    }
+
+    try {
+      (async function () {
+        try {
+          for (;;) {
+            var part = await reader.read();
+            if (part.done) break;
+            buffer += decoder.decode(part.value, { stream: true });
+            var separator;
+            while ((separator = buffer.match(/\r?\n\r?\n/))) {
+              consume(buffer.slice(0, separator.index));
+              buffer = buffer.slice(separator.index + separator[0].length);
+            }
+          }
+          buffer += decoder.decode();
+          if (buffer.trim()) consume(buffer);
+          if (state.stopReason === 'refusal' && state.text.trim()) {
+            var safetyTokens = state.usage && state.usage.output_tokens_details && Number(state.usage.output_tokens_details.safety_tokens);
+            addDraft(state.text, {
+              title: promptTitle,
+              mode: loadSettings().mode,
+              thinkingChars: state.thinkingChars,
+              safetyTokens: safetyTokens || 0
+            });
+          }
+        } catch (error) { /* 旁路读取失败不能影响主请求/界面 */ }
+        finally {
+          try { reader.releaseLock(); } catch (error) { /* ignore */ }
+        }
+      })();
+    } catch (error) { /* ignore */ }
+  }
+
+  var draftObserved = new WeakSet();
+  var dscInnerFetch = window.fetch;
+  window.fetch = function (input, init) {
+    var requestBody = null;
+    try { if (init && typeof init.body === 'string') requestBody = init.body; } catch (error) { requestBody = null; }
+    var result = dscInnerFetch.apply(this, arguments);
+    if (!result || typeof result.then !== 'function') return result;
+    return result.then(function (response) {
+      try {
+        if (response && typeof response === 'object' && !draftObserved.has(response)) {
+          draftObserved.add(response);
+          observeDraftResponse(response, requestBody);
+        }
+      } catch (error) { /* ignore */ }
+      return response;
+    });
+  };
+
   // ── 界面：左下角一枚小徽标，点开是状态/设置面板 ──────────────────────────
 
   var PANEL_CSS = [
@@ -652,7 +822,13 @@
     '.dsc-enh-btn{appearance:none;border:0;border-radius:11px;min-height:44px;padding:0 14px;font:600 13px system-ui,sans-serif;cursor:pointer;width:100%;margin-top:4px;background:#eef2ff;color:#3355e8;}',
     '.dsc-enh-btn.danger{background:#fff1ea;color:#b5451f;}',
     '.dsc-enh-btn[disabled]{opacity:.45;cursor:default;}',
-    '.dsc-enh-foot{font-size:11px;color:#909bb1;line-height:1.55;margin-top:10px;}'
+    '.dsc-enh-foot{font-size:11px;color:#909bb1;line-height:1.55;margin-top:10px;}',
+    '#dsc-enh-draft-pill{position:fixed;left:8px;bottom:calc(env(safe-area-inset-bottom,0px) + 36px);z-index:2147483640;appearance:none;border:1px solid #ffd1b8;border-radius:999px;padding:5px 10px;background:#fff1e8;color:#a8441c;font:600 11px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif;box-shadow:0 2px 8px rgba(130,64,20,.12);cursor:pointer;-webkit-tap-highlight-color:transparent;}',
+    '#dsc-enh-draft-pill[hidden]{display:none;}',
+    '.dsc-draft-meta{font-size:11px;color:#6a7691;margin:8px 0 5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+    '.dsc-draft-text{margin:0;padding:10px 11px;background:#fff;border:1px solid #e0e6f5;border-radius:11px;max-height:240px;overflow:auto;white-space:pre-wrap;word-break:break-word;font:13px/1.65 system-ui,-apple-system,"Segoe UI",sans-serif;color:#1c2a49;user-select:text;-webkit-user-select:text;}',
+    '.dsc-draft-actions{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px;}',
+    '.dsc-draft-actions .dsc-enh-btn{margin-top:0;min-height:40px;font-size:12px;padding:4px 8px;}'
   ].join('\n');
 
   function setNativeToggle(label, on) {
@@ -695,6 +871,54 @@
     setRuntime({ message: msg });
     renderPanel();
     return { mode: next, synced: synced };
+  }
+
+  function formatDraftTime(ts) {
+    try {
+      var d = new Date(ts);
+      var pad = function (n) { return String(n).padStart(2, '0'); };
+      return (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+    } catch (error) { return ''; }
+  }
+
+  function renderDraftPill() {
+    if (!ui.draftPill) return;
+    var list = loadDrafts();
+    if (!list.length) {
+      ui.draftPill.hidden = true;
+      return;
+    }
+    ui.draftPill.hidden = false;
+    ui.draftPill.textContent = '草稿已保留 · ' + list.length + ' 篇';
+    ui.draftPill.setAttribute('aria-label', '平台撤回的草稿已保留 ' + list.length + ' 篇，点开查看');
+  }
+
+  function renderDraftSection() {
+    if (!ui.draftText) return;
+    var list = loadDrafts();
+    if (draftViewIndex >= list.length) draftViewIndex = 0;
+    if (draftViewIndex < 0) draftViewIndex = 0;
+    if (ui.draftCount) ui.draftCount.textContent = list.length + ' 篇';
+    if (!list.length) {
+      if (ui.draftMeta) ui.draftMeta.textContent = '还没有被撤回的草稿。';
+      ui.draftText.textContent = '';
+      [ui.draftCopy, ui.draftPrev, ui.draftNext, ui.draftClear].forEach(function (button) {
+        if (button) button.disabled = true;
+      });
+      return;
+    }
+    var draft = list[draftViewIndex];
+    if (ui.draftMeta) {
+      ui.draftMeta.textContent = (draftViewIndex + 1) + ' / ' + list.length + ' · ' + formatDraftTime(draft.at)
+        + ' · ' + formatChars(draft.chars) + (draft.mode ? ' · ' + modeName(draft.mode) : '')
+        + (draft.safetyTokens ? ' · safety_tokens ' + draft.safetyTokens : '')
+        + (draft.title ? '\n' + draft.title : '');
+    }
+    ui.draftText.textContent = draft.text;
+    if (ui.draftCopy) ui.draftCopy.disabled = false;
+    if (ui.draftClear) ui.draftClear.disabled = false;
+    if (ui.draftPrev) ui.draftPrev.disabled = list.length < 2;
+    if (ui.draftNext) ui.draftNext.disabled = draftViewIndex <= 0;
   }
 
   function renderBadge() {
@@ -747,6 +971,7 @@
     ui.toast.textContent = runtime.message || '';
     ui.clear.disabled = mem.count === 0;
     ui.version.textContent = '增强 v' + VERSION + ' · ' + modeName(settings.mode);
+    renderDraftSection();
   }
 
   function openPanel() {
@@ -778,6 +1003,19 @@
     document.body.appendChild(badge);
     ui.badge = badge;
 
+    var draftPill = document.createElement('button');
+    draftPill.id = 'dsc-enh-draft-pill';
+    draftPill.type = 'button';
+    draftPill.hidden = true;
+    draftPill.addEventListener('click', function () {
+      openPanel();
+      setTimeout(function () {
+        try { if (ui.draftCard && ui.draftCard.scrollIntoView) ui.draftCard.scrollIntoView({ block: 'center' }); } catch (error) { /* ignore */ }
+      }, 80);
+    });
+    document.body.appendChild(draftPill);
+    ui.draftPill = draftPill;
+
     var backdrop = document.createElement('div');
     backdrop.id = 'dsc-enh-backdrop';
     backdrop.setAttribute('aria-hidden', 'true');
@@ -808,7 +1046,19 @@
       '    <button type="button" class="dsc-enh-btn danger" id="dsc-enh-clear">清除全部压缩记忆卡</button>',
       '  </div>',
       '  <button type="button" class="dsc-enh-btn" id="dsc-enh-legacy-clean">清理 v2 旧格式记忆卡</button>',
-      '  <div class="dsc-enh-foot">压缩只改发出去的内容，不动本地聊天记录。v4 已修复摘要被截断：摘要请求禁用思考、分批增量、记忆卡只压一次，带指纹校验；每批最多约 12 万字，单次最多 12 批。</div>',
+      '  <div class="dsc-enh-card" id="dsc-enh-draft-card">',
+      '    <div class="dsc-enh-row"><span>被平台撤回的草稿</span><b id="dsc-enh-draft-count">0 篇</b></div>',
+      '    <div class="dsc-enh-note">回答被 refusal 撤回前，流式已吐出的正文会保存在本机（只留最近 12 篇）。原消息仍是拒答，这里只是本地草稿。</div>',
+      '    <div class="dsc-draft-meta" id="dsc-enh-draft-meta"></div>',
+      '    <pre class="dsc-draft-text" id="dsc-enh-draft-text"></pre>',
+      '    <div class="dsc-draft-actions">',
+      '      <button type="button" class="dsc-enh-btn" id="dsc-enh-draft-copy">复制这篇</button>',
+      '      <button type="button" class="dsc-enh-btn" id="dsc-enh-draft-prev">更早一篇</button>',
+      '      <button type="button" class="dsc-enh-btn" id="dsc-enh-draft-next">更新一篇</button>',
+      '      <button type="button" class="dsc-enh-btn danger" id="dsc-enh-draft-clear">清空草稿</button>',
+      '    </div>',
+      '  </div>',
+      '  <div class="dsc-enh-foot">v4.2 会把被 refusal 撤回前已流出的正文保存在本机草稿。压缩只改发出去的内容，不动本地聊天记录。摘要请求禁用思考、分批增量、记忆卡只压一次、带指纹校验。</div>',
       '</div>'
     ].join('\n');
     document.body.appendChild(backdrop);
@@ -824,6 +1074,14 @@
     ui.version = backdrop.querySelector('#dsc-enh-version');
     ui.modeLabel = backdrop.querySelector('#dsc-enh-mode-label');
     ui.modeNote = backdrop.querySelector('#dsc-enh-mode-note');
+    ui.draftCard = backdrop.querySelector('#dsc-enh-draft-card');
+    ui.draftCount = backdrop.querySelector('#dsc-enh-draft-count');
+    ui.draftMeta = backdrop.querySelector('#dsc-enh-draft-meta');
+    ui.draftText = backdrop.querySelector('#dsc-enh-draft-text');
+    ui.draftCopy = backdrop.querySelector('#dsc-enh-draft-copy');
+    ui.draftPrev = backdrop.querySelector('#dsc-enh-draft-prev');
+    ui.draftNext = backdrop.querySelector('#dsc-enh-draft-next');
+    ui.draftClear = backdrop.querySelector('#dsc-enh-draft-clear');
     ui.modeButtons = Array.from(backdrop.querySelectorAll('.dsc-mode-switch button'));
     ui.modeButtons.forEach(function (button) {
       button.addEventListener('click', function () { applyMode(button.dataset.mode); });
@@ -876,7 +1134,57 @@
       renderPanel();
     });
 
+    ui.draftCopy.addEventListener('click', function () {
+      var drafts = loadDrafts();
+      var draft = drafts[draftViewIndex];
+      if (!draft) return;
+      var done = function () { setRuntime({ message: '已复制草稿（' + formatChars(draft.chars) + '）' }); renderPanel(); };
+      var fallback = function () {
+        try {
+          var area = document.createElement('textarea');
+          area.value = draft.text;
+          area.setAttribute('readonly', '');
+          area.style.position = 'fixed';
+          area.style.left = '-9999px';
+          document.body.appendChild(area);
+          area.select();
+          var ok = document.execCommand('copy');
+          area.remove();
+          if (ok) done();
+          else setRuntime({ message: '复制失败：请长按上方草稿文字手动选择复制' });
+        } catch (error) {
+          setRuntime({ message: '复制失败：请长按上方草稿文字手动选择复制' });
+        }
+      };
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(draft.text).then(done, fallback);
+        else fallback();
+      } catch (error) { fallback(); }
+    });
+
+    ui.draftPrev.addEventListener('click', function () {
+      var drafts = loadDrafts();
+      if (drafts.length < 2) return;
+      draftViewIndex = (draftViewIndex + 1) % drafts.length;
+      renderPanel();
+    });
+    ui.draftNext.addEventListener('click', function () {
+      var drafts = loadDrafts();
+      if (drafts.length < 2) return;
+      draftViewIndex = (draftViewIndex - 1 + drafts.length) % drafts.length;
+      renderPanel();
+    });
+    ui.draftClear.addEventListener('click', function () {
+      var drafts = loadDrafts();
+      if (!drafts.length) return;
+      if (!window.confirm('清空本机保存的 ' + drafts.length + ' 篇被撤回草稿？原聊天记录不会被修改。')) return;
+      var n = clearAllDrafts();
+      setRuntime({ message: '已清空 ' + n + ' 篇被撤回草稿' });
+      renderPanel();
+    });
+
     renderBadge();
+    renderDraftPill();
     renderPanel();
   }
 
@@ -911,10 +1219,18 @@
         at: runtime.at,
         settings: settings,
         memories: memories.count,
-        memoryChars: memories.totalChars
+        memoryChars: memories.totalChars,
+        drafts: loadDrafts().length
       };
     },
     setMode: applyMode,
+    drafts: function () { return loadDrafts(); },
+    lastDraft: function () { return loadDrafts()[0] || null; },
+    clearDrafts: function () {
+      var n = clearAllDrafts();
+      setRuntime({ message: n ? '已清空 ' + n + ' 篇被撤回草稿' : '没有可清空的草稿' });
+      return n;
+    },
     clearMemories: function () {
       var n = clearAllMemories();
       setRuntime({ phase: 'idle', lastError: '', lastSummaryLen: 0, lastCovered: 0, lastCalls: 0, lastBefore: 0, lastAfter: 0, message: '已清除 ' + n + ' 张记忆卡' });

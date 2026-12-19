@@ -1,6 +1,17 @@
 # DS 助手（自托管 PWA）
 
-官方 [chat-demo](https://github.com/deepseek-ai/chat-demo)（MIT）的二次封装。2026-12-15 升级为 **增强 v4.1.1**（v4.0.0 加了压缩 v4 和 DSH 聊天模式，v4.1 加普通/聊天模式切换）。
+官方 [chat-demo](https://github.com/deepseek-ai/chat-demo)（MIT）的二次封装。当前 **增强 v4.2.0**：在 v4.1.1 的上下文压缩 / 普通·DSH 聊天模式之上，新增「被 API `refusal` 撤回的流式草稿本地保留」。v4.1.1 之前的历史见 git log。
+
+## v4.2 被撤回草稿保留（refusal rescue）
+
+DeepSeek API 有时先流式吐出完整正文，最后在 `message_delta` 里以 `stop_reason: "refusal"` + `safety_tokens` 把整楼撤掉；官方前端会清空 `blocks` 并把消息显示成固定拒答。v4.2 在 `compact.js` 的 fetch 返回端用 `response.clone()` **只旁路观察 SSE**（不改请求、不改原响应、不重试）：
+
+- 从 `content_block_delta` 的 `text_delta` 拼回正文；只在最终 `stop_reason === "refusal"` 且文字非空时写入 `localStorage['dsc-drafts:v1']`。
+- 只存在本机，最多 12 篇，相同正文去重；原文仍保持官方拒答状态，草稿是单独的本地资料，不伪造 API 结果。
+- 左下角会出现第二个药丸「草稿已保留 · N 篇」；点开增强面板底部有「被平台撤回的草稿」卡：显示文字、时间、模式、safety_tokens，可复制、翻更早/更新、清空。
+- 一检测到 refusal，会保存后自动拉开该面板滚到草稿卡，避免用户看到拒答时以为字全丢了。
+- 调试 API：`window.__dsc.drafts()`、`lastDraft()`、`clearDrafts()`；`info().drafts` 是数量。
+- 本机 Node 测试 `G:\\ds\\pwa\\test-compact-v4.mjs` 现 **14 项全过**（原 11 + 草稿捕获 / 正常回包不保存 / 空 refused 不保存+去重+清空）。
 
 ## 当前模型
 

@@ -7,7 +7,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '4.2.2';
+  var VERSION = '4.2.3';
   var API_HOST = 'api.deepseek.com';
   var ENDPOINT = '/anthropic/v1/messages';
   var MEM_PREFIX = 'dsc-mem:v4:';
@@ -1000,7 +1000,14 @@
     var badge = document.createElement('button');
     badge.id = 'dsc-enh-badge';
     badge.type = 'button';
-    badge.addEventListener('click', openPanel);
+    badge.addEventListener('click', function () {
+      openPanel();
+      if (loadDrafts().length) {
+        setTimeout(function () {
+          try { if (ui.draftCard && ui.draftCard.scrollIntoView) ui.draftCard.scrollIntoView({ block: 'center' }); } catch (error) { /* ignore */ }
+        }, 80);
+      }
+    });
     document.body.appendChild(badge);
     ui.badge = badge;
 

@@ -7,7 +7,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '4.2.0';
+  var VERSION = '4.2.1';
   var API_HOST = 'api.deepseek.com';
   var ENDPOINT = '/anthropic/v1/messages';
   var MEM_PREFIX = 'dsc-mem:v4:';
@@ -177,6 +177,7 @@
     draftViewIndex = 0;
     if (typeof document !== 'undefined') {
       renderDraftPill();
+      if (ui.badge) renderBadge();
       renderPanel();
     }
     return count;
@@ -795,6 +796,7 @@
     '#dsc-enh-badge{position:fixed;left:8px;bottom:calc(env(safe-area-inset-bottom,0px) + 5px);z-index:2147483640;appearance:none;border:0;border-radius:999px;padding:5px 9px;background:rgba(77,107,254,.12);color:#4d6bfe;font:600 11px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.1px;cursor:pointer;-webkit-tap-highlight-color:transparent;opacity:.86;}',
     '#dsc-enh-badge[data-tone="error"]{background:#ffece4;color:#b43f16;opacity:1;}',
     '#dsc-enh-badge[data-tone="busy"]{background:#eaf0ff;color:#3355e8;opacity:1;}',
+    '#dsc-enh-badge[data-tone="draft"]{background:#fff1e8;color:#a8441c;opacity:1;}',
     '#dsc-enh-backdrop{position:fixed;inset:0;z-index:2147483645;background:rgba(16,24,48,.42);display:flex;align-items:flex-end;justify-content:center;opacity:0;pointer-events:none;transition:opacity .18s ease;}',
     '#dsc-enh-backdrop.open{opacity:1;pointer-events:auto;}',
     '#dsc-enh-sheet{width:min(100%,460px);max-height:84vh;overflow:auto;overscroll-behavior:contain;box-sizing:border-box;background:#fff;color:#16213c;border-radius:22px 22px 0 0;padding:8px 16px calc(22px + env(safe-area-inset-bottom,0px));box-shadow:0 -12px 40px rgba(15,23,42,.2);transform:translateY(22px);transition:transform .18s ease;font:14px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;}',
@@ -882,15 +884,8 @@
   }
 
   function renderDraftPill() {
-    if (!ui.draftPill) return;
-    var list = loadDrafts();
-    if (!list.length) {
-      ui.draftPill.hidden = true;
-      return;
-    }
-    ui.draftPill.hidden = false;
-    ui.draftPill.textContent = '草稿已保留 · ' + list.length + ' 篇';
-    ui.draftPill.setAttribute('aria-label', '平台撤回的草稿已保留 ' + list.length + ' 篇，点开查看');
+    // v4.2.1：不再用悬浮药丸（在空白新对话会压住输入框左下按钮）；并入左下原有徽标显示「草稿 N」。
+    if (ui.draftPill) ui.draftPill.hidden = true;
   }
 
   function renderDraftSection() {
@@ -924,6 +919,7 @@
   function renderBadge() {
     if (!ui.badge) return;
     var shortName = loadSettings().mode === 'plain' ? '普通' : 'DSH 聊天';
+    var draftCount = loadDrafts().length;
     var text = shortName + ' · 1214';
     var tone = 'normal';
     if (runtime.phase === 'working') {
@@ -933,9 +929,13 @@
       text = shortName + ' · 压缩异常';
       tone = 'error';
     }
+    if (tone === 'normal' && draftCount > 0) {
+      text = '草稿 ' + draftCount + ' · ' + text;
+      tone = 'draft';
+    }
     ui.badge.textContent = text;
     ui.badge.dataset.tone = tone;
-    ui.badge.setAttribute('aria-label', 'DS 助手增强：' + text + '，点开查看状态与设置');
+    ui.badge.setAttribute('aria-label', 'DS 助手增强：' + text + (draftCount ? '（草稿在面板底部）' : '') + '，点开查看状态与设置');
   }
 
   function renderPanel() {
